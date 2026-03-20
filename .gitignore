@@ -1,0 +1,6 @@
+temp_*.txt
+dummy_script.zsh
+/tmp/*
+.DS_Store
+*~
+EOF
