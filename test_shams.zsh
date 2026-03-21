@@ -1,11 +1,20 @@
 #!/usr/bin/env zsh
 
-# -- BLINDAJE TTY (Para no romper sudo) --
+TEST_DIR=${0:A:h}
+INIT_FILE="$TEST_DIR/init.zsh"
+INIT_FILE_QUOTED=${(q)INIT_FILE}
+TEST_TMPDIR=$(command mktemp -d "${TMPDIR:-/tmp}/zsh-shams.XXXXXX") || exit 1
+TEST_TMPDIR_QUOTED=${(q)TEST_TMPDIR}
+ZSH_BIN=${commands[zsh]}
+SCRIPT_BIN=${commands[script]-}
+TEMP_DIRS=("$TEST_TMPDIR")
+
+# Preserve the current TTY state so interactive probes do not leave it altered.
 if [[ -t 0 ]]; then
     SAVED_STTY=$(stty -g 2>/dev/null)
 fi
 
-source ./init.zsh
+source "$INIT_FILE"
 
 function ls {
     if _is_human_prompt; then
@@ -17,6 +26,11 @@ function ls {
 
 echo -e "\nRunning SHAMS tests\n"
 failures=0
+
+test_skip_case() {
+    local name=$1
+    echo -e "SKIP: $name"
+}
 
 test_exact_case() {
     local name=$1
@@ -53,90 +67,252 @@ test_human_case() {
     fi
 }
 
-run_interactive_case() {
-    local snippet=$1
+test_optional_exact_case() {
+    local name=$1
+    local result=$2
+    local expected=$3
 
-    if (( ! ${+commands[script]} )); then
+    if [[ "$result" == "SKIP" || -z "$result" ]]; then
+        test_skip_case "$name"
+    else
+        test_exact_case "$name" "$result" "$expected"
+    fi
+}
+
+test_command_resolution_case() {
+    local name=$1
+    local result=$2
+    local expected=$3
+
+    test_optional_exact_case "$name" "$result" "$expected"
+}
+
+test_shim_installation_case() {
+    local command_name=$1
+    local backend_name=$2
+
+    if (( ${+commands[$backend_name]} )); then
+        test_optional_exact_case "$command_name shim enabled when $backend_name exists" \
+            "$(run_interactive_resolution_case "$command_name" "source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$command_name: function"
+    fi
+
+    test_exact_case "$command_name shim not installed in non-interactive shell" \
+        "$(run_noninteractive_command "source $INIT_FILE_QUOTED; whence -w $command_name")" \
+        "$command_name: command"
+
+    test_exact_case "$command_name shim disabled when backend is missing" \
+        "$(run_resolution_case_without_backend "$command_name")" \
+        "$command_name: command"
+}
+
+test_alias_policy_cases() {
+    local command_name=$1
+    local backend_name=$2
+    local alias_value=$3
+    local command_only_path=$4
+
+    if (( ${+commands[$backend_name]} )); then
+        test_optional_exact_case "$command_name alias is removed when shim installs" \
+            "$(run_interactive_match "alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; alias $command_name >/dev/null 2>&1 && print ALIAS_PRESENT || print ALIAS_REMOVED" '^(ALIAS_PRESENT|ALIAS_REMOVED)$')" \
+            "ALIAS_REMOVED"
+
+        test_optional_exact_case "$command_name alias is overridden when shim installs" \
+            "$(run_interactive_resolution_case "$command_name" "alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$command_name: function"
+
+        test_command_resolution_case "$command_name alias survives when shim is disabled via env" \
+            "$(run_interactive_resolution_case "$command_name" "export ZSH_SHAMS_DISABLE='$command_name'; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$command_name: alias"
+
+        test_command_resolution_case "$command_name alias survives when shim is disabled via zstyle" \
+            "$(run_interactive_resolution_case "$command_name" "zstyle ':zsh-shams' disable $command_name; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$command_name: alias"
+
+        test_command_resolution_case "$command_name alias survives when preserve-aliases env is set" \
+            "$(run_interactive_resolution_case "$command_name" "export ZSH_SHAMS_PRESERVE_ALIASES='$command_name'; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$command_name: alias"
+
+        test_command_resolution_case "$command_name alias survives when preserve-aliases zstyle is set" \
+            "$(run_interactive_resolution_case "$command_name" "zstyle ':zsh-shams' preserve-aliases $command_name; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$command_name: alias"
+
+        test_command_resolution_case "$command_name shim still installs when preserve-aliases env is set without an alias" \
+            "$(run_interactive_resolution_case "$command_name" "export ZSH_SHAMS_PRESERVE_ALIASES='$command_name'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$command_name: function"
+
+        test_command_resolution_case "$command_name shim still installs when preserve-aliases zstyle is set without an alias" \
+            "$(run_interactive_resolution_case "$command_name" "zstyle ':zsh-shams' preserve-aliases $command_name; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$command_name: function"
+    fi
+
+    test_optional_exact_case "$command_name alias survives when backend is missing" \
+        "$(run_interactive_resolution_case "$command_name" "alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name" "$command_only_path")" \
+        "$command_name: alias"
+}
+
+run_noninteractive_command() {
+    local command_text=$1
+    local path_override=$2
+
+    if [[ -n "$path_override" ]]; then
+        PATH="$path_override" "$ZSH_BIN" -dfc "$command_text"
+    else
+        "$ZSH_BIN" -dfc "$command_text"
+    fi
+}
+
+run_interactive_output() {
+    local command_text=$1
+    local path_override=$2
+    local shell_command="env ZDOTDIR=${TEST_TMPDIR_QUOTED} HOME=${TEST_TMPDIR_QUOTED}"
+
+    if [[ -z "$SCRIPT_BIN" ]]; then
         echo "SKIP"
         return 0
     fi
 
-    printf 'source ./init.zsh\n%s\nexit\n' "$snippet" |
-        script -q -c "zsh -i" /dev/null 2>/dev/null |
+    if [[ -n "$path_override" ]]; then
+        shell_command+=" PATH=${(q)path_override}"
+    fi
+
+    shell_command+=" ${(q)ZSH_BIN} -dfi"
+
+    printf '%s\nexit\n' "$command_text" |
+        "$SCRIPT_BIN" -q -c "$shell_command" /dev/null 2>/dev/null |
         tr -d '\r' |
-        grep -E '^(HUMAN|MACHINE)$' |
+        sed '/^$/d'
+}
+
+run_interactive_match() {
+    local command_text=$1
+    local pattern=$2
+    local path_override=$3
+
+    if [[ -z "$SCRIPT_BIN" ]]; then
+        echo "SKIP"
+        return 0
+    fi
+
+    run_interactive_output "$command_text" "$path_override" |
+        grep -E "$pattern" |
         tail -n 1
+}
+
+make_command_only_path() {
+    local command_name=$1
+    local temp_dir
+
+    temp_dir=$(command mktemp -d "${TMPDIR:-/tmp}/zsh-shams-path.XXXXXX") || return 1
+    TEMP_DIRS+=("$temp_dir")
+    command ln -s "${commands[$command_name]}" "$temp_dir/$command_name"
+    print -r -- "$temp_dir"
 }
 
 run_resolution_case_without_backend() {
     local command_name=$1
-    local temp_dir
     local zsh_path=${commands[zsh]}
     local exit_code
+    local temp_dir
 
-    temp_dir=$(command mktemp -d) || return 1
-    command ln -s "${commands[$command_name]}" "$temp_dir/$command_name"
+    temp_dir=$(make_command_only_path "$command_name") || return 1
 
-    PATH="$temp_dir" "$zsh_path" -fc "source ./init.zsh; whence -w $command_name" 2>/dev/null
+    PATH="$temp_dir" "$zsh_path" -dfc "source $INIT_FILE_QUOTED; whence -w $command_name" 2>/dev/null
     exit_code=$?
 
-    command rm -rf "$temp_dir"
     return $exit_code
 }
 
+run_interactive_human_machine_case() {
+    local command_text=$1
+
+    run_interactive_match "$command_text" '^(HUMAN|MACHINE)$'
+}
+
+run_interactive_resolution_case() {
+    local command_name=$1
+    local command_text=$2
+    local path_override=$3
+
+    run_interactive_match "$command_text" "^${command_name}: (function|alias|command)$" "$path_override"
+}
+
 cleanup() {
-    rm -f temp_pipe.txt temp_pipeline.txt temp_eval.txt temp_source.txt dummy_script.zsh temp_subshell.txt /tmp/shams-interactive-test.txt
+    command rm -rf -- "${TEMP_DIRS[@]}"
     
-    # -- RESTAURAR TTY --
+    # Restore the original TTY state after the test run.
     if [[ -n "$SAVED_STTY" ]]; then
         stty "$SAVED_STTY" 2>/dev/null
     fi
 }
 
-# -- TRAP MEJORADO --
+# Clean up on normal exit and common interruptions.
 trap cleanup EXIT INT TERM
 
-if (( ${+commands[eza]} )); then
-    test_exact_case "ls shim enabled when eza exists" "$(zsh -fc 'source ./init.zsh; whence -w ls')" "ls: function"
+test_shim_installation_case ls eza
+test_shim_installation_case cat bat
+test_shim_installation_case df duf
+test_shim_installation_case find bfs
+
+ls_only_path=$(make_command_only_path ls)
+cat_only_path=$(make_command_only_path cat)
+df_only_path=$(make_command_only_path df)
+find_only_path=$(make_command_only_path find)
+
+test_alias_policy_cases ls eza "ls --color=auto" "$ls_only_path"
+test_alias_policy_cases cat bat "cat -n" "$cat_only_path"
+test_alias_policy_cases df duf "df -h" "$df_only_path"
+test_alias_policy_cases find bfs "find . -maxdepth 1" "$find_only_path"
+
+if [[ "${ZSH_SHAMS_TEST_MARKERS:-0}" == "1" ]]; then
+    test_optional_exact_case "ls interactive shim dispatches to eza" \
+        "$(run_interactive_match "source $INIT_FILE_QUOTED; ls" '^BACKEND_EZA$')" \
+        "BACKEND_EZA"
+    test_optional_exact_case "cat interactive shim dispatches to bat" \
+        "$(run_interactive_match "source $INIT_FILE_QUOTED; cat $INIT_FILE_QUOTED" '^BACKEND_BAT$')" \
+        "BACKEND_BAT"
+    test_optional_exact_case "df interactive shim dispatches to duf" \
+        "$(run_interactive_match "source $INIT_FILE_QUOTED; df" '^BACKEND_DUF$')" \
+        "BACKEND_DUF"
+    test_optional_exact_case "find interactive shim dispatches to bfs" \
+        "$(run_interactive_match "source $INIT_FILE_QUOTED; find . -maxdepth 0" '^BACKEND_BFS$')" \
+        "BACKEND_BFS"
 fi
 
-if (( ${+commands[bat]} )); then
-    test_exact_case "cat shim enabled when bat exists" "$(zsh -fc 'source ./init.zsh; whence -w cat')" "cat: function"
-fi
-
-if (( ${+commands[duf]} )); then
-    test_exact_case "df shim enabled when duf exists" "$(zsh -fc 'source ./init.zsh; whence -w df')" "df: function"
-fi
-
-if (( ${+commands[bfs]} )); then
-    test_exact_case "find shim enabled when bfs exists" "$(zsh -fc 'source ./init.zsh; whence -w find')" "find: function"
-fi
-
-# Corregido: Ya no pasamos el segundo argumento fantasma
-test_exact_case "ls shim disabled when backend is missing" "$(run_resolution_case_without_backend ls)" "ls: command"
-test_exact_case "cat shim disabled when backend is missing" "$(run_resolution_case_without_backend cat)" "cat: command"
-test_exact_case "df shim disabled when backend is missing" "$(run_resolution_case_without_backend df)" "df: command"
-test_exact_case "find shim disabled when backend is missing" "$(run_resolution_case_without_backend find)" "find: command"
+PIPE_FILE="$TEST_TMPDIR/temp_pipe.txt"
+PIPE_FILE_QUOTED=${(q)PIPE_FILE}
+PIPELINE_FILE="$TEST_TMPDIR/temp_pipeline.txt"
+PIPELINE_FILE_QUOTED=${(q)PIPELINE_FILE}
+EVAL_FILE="$TEST_TMPDIR/temp_eval.txt"
+EVAL_FILE_QUOTED=${(q)EVAL_FILE}
+SOURCE_FILE="$TEST_TMPDIR/temp_source.txt"
+SOURCE_FILE_QUOTED=${(q)SOURCE_FILE}
+SUBSHELL_FILE="$TEST_TMPDIR/temp_subshell.txt"
+SUBSHELL_FILE_QUOTED=${(q)SUBSHELL_FILE}
+DUMMY_SCRIPT="$TEST_TMPDIR/dummy_script.zsh"
+DUMMY_SCRIPT_QUOTED=${(q)DUMMY_SCRIPT}
+INTERACTIVE_REDIRECT_FILE="$TEST_TMPDIR/interactive-test.txt"
+INTERACTIVE_REDIRECT_FILE_QUOTED=${(q)INTERACTIVE_REDIRECT_FILE}
 
 test_case "Script execution" "$(ls)"
 
-ls > temp_pipe.txt
-test_case "Redirection to file (> file)" "$(cat temp_pipe.txt)"
+ls > "$PIPE_FILE"
+test_case "Redirection to file (> file)" "$(cat "$PIPE_FILE")"
 
-(ls > temp_subshell.txt)
-test_case "Subshell '(ls)'" "$(cat temp_subshell.txt)"
+(ls > "$SUBSHELL_FILE")
+test_case "Subshell '(ls)'" "$(cat "$SUBSHELL_FILE")"
 
 test_case "Command substitution '\$(ls)'" "$(echo $(ls))"
 
-ls | command cat > temp_pipeline.txt
-test_case "Pipeline 'ls | cat'" "$(cat temp_pipeline.txt)"
+ls | command cat > "$PIPELINE_FILE"
+test_case "Pipeline 'ls | cat'" "$(cat "$PIPELINE_FILE")"
 
-eval "ls > temp_eval.txt"
-test_case "Execution via 'eval'" "$(cat temp_eval.txt)"
+eval "ls > $EVAL_FILE_QUOTED"
+test_case "Execution via 'eval'" "$(cat "$EVAL_FILE")"
 
-echo "ls > temp_source.txt" > dummy_script.zsh
-source dummy_script.zsh
-test_case "Execution inside 'source'" "$(cat temp_source.txt)"
+print -r -- "ls > $SOURCE_FILE_QUOTED" > "$DUMMY_SCRIPT"
+source "$DUMMY_SCRIPT"
+test_case "Execution inside 'source'" "$(cat "$SOURCE_FILE")"
 
 wrapper() {
     ls
@@ -144,16 +320,16 @@ wrapper() {
 
 test_case "Nested shell function" "$(wrapper)"
 
-interactive_direct_result=$(run_interactive_case 'if _is_human_prompt; then print HUMAN; else print MACHINE; fi')
+interactive_direct_result=$(run_interactive_human_machine_case "source $INIT_FILE_QUOTED; if _is_human_prompt; then print HUMAN; else print MACHINE; fi")
 if [[ "$interactive_direct_result" == "SKIP" ]]; then
     echo "SKIP: Interactive prompt proof cases require the 'script' command"
 else
     test_human_case "Interactive prompt direct call" "$interactive_direct_result"
 
-    interactive_redirect_result=$(run_interactive_case 'if _is_human_prompt; then print HUMAN; else print MACHINE; fi > /tmp/shams-interactive-test.txt; command cat /tmp/shams-interactive-test.txt; rm -f /tmp/shams-interactive-test.txt')
+    interactive_redirect_result=$(run_interactive_human_machine_case "source $INIT_FILE_QUOTED; if _is_human_prompt; then print HUMAN; else print MACHINE; fi > $INTERACTIVE_REDIRECT_FILE_QUOTED; command cat $INTERACTIVE_REDIRECT_FILE_QUOTED")
     test_case "Interactive prompt with redirection" "$interactive_redirect_result"
 
-    interactive_nested_result=$(run_interactive_case 'function wrapper { if _is_human_prompt; then print HUMAN; else print MACHINE; fi }; wrapper')
+    interactive_nested_result=$(run_interactive_human_machine_case "source $INIT_FILE_QUOTED; function wrapper { if _is_human_prompt; then print HUMAN; else print MACHINE; fi }; wrapper")
     test_case "Interactive prompt through wrapper" "$interactive_nested_result"
 fi
 

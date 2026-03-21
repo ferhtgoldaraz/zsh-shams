@@ -1,6 +1,9 @@
+# Test artifacts
 temp_*.txt
 dummy_script.zsh
-/tmp/*
+
+# Editor and OS noise
 .DS_Store
 *~
-EOF
+*.swp
+*.swo

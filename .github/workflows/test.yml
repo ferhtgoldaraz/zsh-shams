@@ -13,8 +13,43 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Zsh
-        run: sudo apt-get update && sudo apt-get install -y zsh
+      - name: Install fallback test dependencies
+        run: sudo apt-get update && sudo apt-get install -y zsh util-linux
 
-      - name: Run Tests
+      - name: Verify interactive test dependency
+        run: command -v script
+
+      - name: Run fallback tests
         run: zsh ./test_shams.zsh
+
+      - name: Create backend fixtures
+        run: |
+          mkdir -p "$RUNNER_TEMP/zsh-shams-bin"
+
+          cat > "$RUNNER_TEMP/zsh-shams-bin/eza" <<'EOF'
+          #!/usr/bin/env sh
+          echo BACKEND_EZA
+          EOF
+
+          cat > "$RUNNER_TEMP/zsh-shams-bin/bat" <<'EOF'
+          #!/usr/bin/env sh
+          echo BACKEND_BAT
+          EOF
+
+          cat > "$RUNNER_TEMP/zsh-shams-bin/duf" <<'EOF'
+          #!/usr/bin/env sh
+          echo BACKEND_DUF
+          EOF
+
+          cat > "$RUNNER_TEMP/zsh-shams-bin/bfs" <<'EOF'
+          #!/usr/bin/env sh
+          echo BACKEND_BFS
+          EOF
+
+          chmod +x "$RUNNER_TEMP/zsh-shams-bin/eza" "$RUNNER_TEMP/zsh-shams-bin/bat" "$RUNNER_TEMP/zsh-shams-bin/duf" "$RUNNER_TEMP/zsh-shams-bin/bfs"
+
+      - name: Run tests from repo root with fixtures
+        run: PATH="$RUNNER_TEMP/zsh-shams-bin:$PATH" ZSH_SHAMS_TEST_MARKERS=1 zsh ./test_shams.zsh
+
+      - name: Run tests from another working directory
+        run: cd /tmp && PATH="$RUNNER_TEMP/zsh-shams-bin:$PATH" ZSH_SHAMS_TEST_MARKERS=1 zsh "$GITHUB_WORKSPACE/test_shams.zsh"

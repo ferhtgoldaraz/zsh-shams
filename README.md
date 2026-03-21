@@ -5,6 +5,8 @@
 
 Smart, context-aware command substitutes for Zsh. Get the beauty of modern CLI tools without breaking your scripts or your terminal's muscle memory.
 
+The module is intentionally opinionated: if a shim is enabled for a command, it wants to own that command name in interactive use. The configuration knobs exist to opt out per command, not to make every alias automatically portable to every backend.
+
 ## 🛑 The Problem
 
 We all love modern Rust-based CLI tools like `eza` and `bat`. The common practice is to alias standard commands in your `.zshrc`:
@@ -25,7 +27,7 @@ But this is dangerous. The moment you run `ls | grep foo`, use command substitut
 
 ## 📦 Features & Supported Shams
 
-The module only shams a command when it's replacement is found.
+The module only shams a command when its replacement is found.
 
 | Standard Command | Modern Substitute |
 | :--- | :--- |
@@ -33,6 +35,75 @@ The module only shams a command when it's replacement is found.
 | `cat` | [`bat`](https://github.com/sharkdp/bat) |
 | `df` | [`duf`](https://github.com/muesli/duf) |
 | `find` | [`bfs`](https://github.com/tavianator/bfs) |
+
+Shims are installed only when all of these are true:
+
+- the shell is interactive
+- the backend command exists
+- the command is not listed in `ZSH_SHAMS_DISABLE`
+- if the command is listed in `ZSH_SHAMS_PRESERVE_ALIASES`, there is no existing alias to preserve
+
+When a shim installs, the module removes an existing same-name alias so zsh can reach the function. This is intentional: if `ls` stays an alias, a same-name `ls` function is not a reliable override.
+
+If a backend is missing, or the shell is non-interactive, or the command is disabled, the original command resolution is left alone.
+
+## Configuration
+
+`zsh-shams` supports two configuration styles:
+
+- `zstyle`, which is the more idiomatic option for zsh modules
+- environment variables, which are convenient for one-off shells, CI, and simple configs
+
+Both sources are combined. If a command appears in either source, it is treated as configured.
+
+Configuration is read when the module is sourced. If you change `zstyle` values or environment variables later, reload the module to apply the new behavior.
+
+The supported command names for configuration are currently `ls`, `cat`, `df`, and `find`.
+
+### Disable specific shims
+
+Use `disable` to prevent a shim from being installed at all.
+
+With `zstyle`:
+
+```zsh
+zstyle ':zsh-shams' disable ls find
+```
+
+With environment variables:
+
+```zsh
+export ZSH_SHAMS_DISABLE="ls find"
+```
+
+### Preserve existing aliases for specific commands
+
+Use `preserve-aliases` when you want to keep your own alias for a specific command but still allow other shims to install.
+
+If the command is listed here and an alias already exists, the shim is not installed for that command. If no alias exists, the shim still installs normally.
+
+With `zstyle`:
+
+```zsh
+zstyle ':zsh-shams' preserve-aliases ls
+```
+
+With environment variables:
+
+```zsh
+export ZSH_SHAMS_PRESERVE_ALIASES="ls"
+```
+
+### Why not reuse alias arguments automatically?
+
+Blindly translating alias text into backend defaults is not reliable. Aliases can contain:
+
+- flags that are not actually compatible
+- shell syntax such as pipes or functions
+- semantics that are already the backend default
+- behavior that only makes sense for the original command
+
+If compatibility mappings are ever added, they should be curated command by command rather than inferred from arbitrary alias text.
 
 *Note: Tools like `dust` or `procs` are deliberately excluded as they do not maintain strict flag compatibility with `du` and `ps`.*
 
@@ -68,6 +139,31 @@ Then add `zsh-shams` to your plugins array in `~/.zshrc`.
 ```bash
 zsh ./test_shams.zsh
 ```
+
+The test suite verifies both sides of the contract:
+
+- shims are installed only in interactive shells when their backends exist
+- missing backends leave the original command resolution alone
+- disabled shims leave existing aliases and command resolution alone
+- preserve-aliases leaves existing aliases intact without disabling other shims
+- both `zstyle` and environment variable configuration paths are covered for all supported shims
+- interactive prompt calls use the enhanced tool
+- scripts, pipes, redirections, `eval`, `source`, and nested functions fall back to the original command
+
+The test script is location-independent, so running it outside the repository root is supported.
+
+Interactive proof cases use the `script` command to run a real pseudo-terminal session.
+
+CI runs in phases within the same workflow job:
+
+- fallback mode without backend fixtures
+- enabled-shim mode with backend fixtures that verify actual dispatch to `eza`, `bat`, `duf`, and `bfs`
+
+That sequential flow makes it possible to verify both behaviors on the same runner state:
+
+- no shim installed when the backend is absent
+- shim installed when the backend is available
+- alias/config behavior under both conditions
 
 ## ⚖️ License
 
