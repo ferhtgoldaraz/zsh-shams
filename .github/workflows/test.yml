@@ -1,4 +1,4 @@
-name: Zsh Guardian Tests
+name: Zsh Shim Tests
 
 on:
   push:
@@ -20,36 +20,36 @@ jobs:
         run: command -v script
 
       - name: Run fallback tests
-        run: zsh ./test_shams.zsh
+        run: ZSH_SHIMS_FAIL_ON_SKIP=1 zsh ./test_shims.zsh
 
       - name: Create backend fixtures
         run: |
-          mkdir -p "$RUNNER_TEMP/zsh-shams-bin"
+          mkdir -p "$RUNNER_TEMP/zsh-shims-bin"
 
-          cat > "$RUNNER_TEMP/zsh-shams-bin/eza" <<'EOF'
+          cat > "$RUNNER_TEMP/zsh-shims-bin/eza" <<'EOF'
           #!/usr/bin/env sh
           echo BACKEND_EZA
           EOF
 
-          cat > "$RUNNER_TEMP/zsh-shams-bin/bat" <<'EOF'
+          cat > "$RUNNER_TEMP/zsh-shims-bin/bat" <<'EOF'
           #!/usr/bin/env sh
           echo BACKEND_BAT
           EOF
 
-          cat > "$RUNNER_TEMP/zsh-shams-bin/duf" <<'EOF'
+          cat > "$RUNNER_TEMP/zsh-shims-bin/duf" <<'EOF'
           #!/usr/bin/env sh
           echo BACKEND_DUF
           EOF
 
-          cat > "$RUNNER_TEMP/zsh-shams-bin/bfs" <<'EOF'
+          cat > "$RUNNER_TEMP/zsh-shims-bin/bfs" <<'EOF'
           #!/usr/bin/env sh
           echo BACKEND_BFS
           EOF
 
-          chmod +x "$RUNNER_TEMP/zsh-shams-bin/eza" "$RUNNER_TEMP/zsh-shams-bin/bat" "$RUNNER_TEMP/zsh-shams-bin/duf" "$RUNNER_TEMP/zsh-shams-bin/bfs"
+          chmod +x "$RUNNER_TEMP/zsh-shims-bin/eza" "$RUNNER_TEMP/zsh-shims-bin/bat" "$RUNNER_TEMP/zsh-shims-bin/duf" "$RUNNER_TEMP/zsh-shims-bin/bfs"
 
       - name: Run tests from repo root with fixtures
-        run: PATH="$RUNNER_TEMP/zsh-shams-bin:$PATH" ZSH_SHAMS_TEST_MARKERS=1 zsh ./test_shams.zsh
+        run: PATH="$RUNNER_TEMP/zsh-shims-bin:$PATH" ZSH_SHIMS_TEST_MARKERS=1 ZSH_SHIMS_FAIL_ON_SKIP=1 zsh ./test_shims.zsh
 
-      - name: Run tests from another working directory
-        run: cd /tmp && PATH="$RUNNER_TEMP/zsh-shams-bin:$PATH" ZSH_SHAMS_TEST_MARKERS=1 zsh "$GITHUB_WORKSPACE/test_shams.zsh"
+      - name: Run tests from a nested repo directory
+        run: cd "$GITHUB_WORKSPACE/.github" && PATH="$RUNNER_TEMP/zsh-shims-bin:$PATH" ZSH_SHIMS_TEST_MARKERS=1 ZSH_SHIMS_FAIL_ON_SKIP=1 zsh "$GITHUB_WORKSPACE/test_shims.zsh"

@@ -1,13 +1,16 @@
 # ------------------------------------------------------------------------------
-# Zimfw Module: Shams (Smart Command Substitutes)
+# Zimfw Module: Shims (Smart Command Substitutes)
 # ------------------------------------------------------------------------------
 
 _is_human_prompt() {
     [[ -t 1 ]] &&
     [[ -o interactive ]] &&
-    [[ ${#zsh_eval_context[@]} -eq 2 ]] &&
     [[ "${zsh_eval_context[1]}" == "toplevel" ]] &&
-    [[ "${zsh_eval_context[2]}" == "shfunc" ]]
+    [[ "${zsh_eval_context[2]}" == "shfunc" ]] &&
+    (
+        [[ ${#funcstack[@]} -eq 1 ]] ||
+        ([[ ${#funcstack[@]} -eq 2 ]] && _list_contains "${funcstack[2]}" ls cat df find)
+    )
 }
 
 _has_command() {
@@ -30,7 +33,7 @@ _list_contains() {
     return 1
 }
 
-_sham_configured() {
+_shim_configured() {
     local command_name=$1
     local style_name=$2
     local env_name=$3
@@ -39,7 +42,7 @@ _sham_configured() {
     local -a configured_commands=()
     local -a env_commands=()
 
-    zstyle -a ':zsh-shams' "$style_name" configured_commands 2>/dev/null || configured_commands=()
+    zstyle -a ':zsh-shims' "$style_name" configured_commands 2>/dev/null || configured_commands=()
 
     if [[ -n "$env_value" ]]; then
         normalized_env_value=${env_value//,/ }
@@ -50,26 +53,26 @@ _sham_configured() {
     _list_contains "$command_name" "${configured_commands[@]}"
 }
 
-_sham_disabled() {
-    _sham_configured "$1" disable ZSH_SHAMS_DISABLE
+_shim_disabled() {
+    _shim_configured "$1" disable ZSH_SHIMS_DISABLE
 }
 
-_sham_preserves_alias() {
-    _sham_configured "$1" preserve-aliases ZSH_SHAMS_PRESERVE_ALIASES
+_shim_preserves_alias() {
+    _shim_configured "$1" preserve-aliases ZSH_SHIMS_PRESERVE_ALIASES
 }
 
-_should_install_sham() {
+_should_install_shim() {
     [[ -o interactive ]] &&
     _has_command "$2" &&
-    ! _sham_disabled "$1" &&
-    ! (_sham_preserves_alias "$1" && _has_alias "$1")
+    ! _shim_disabled "$1" &&
+    ! (_shim_preserves_alias "$1" && _has_alias "$1")
 }
 
 # -----------------------------------------------------------------------------
-# SHAMS
+# SHIMS
 # -----------------------------------------------------------------------------
 
-if _should_install_sham ls eza; then
+if _should_install_shim ls eza; then
     unalias ls 2>/dev/null
 
     function ls {
@@ -81,7 +84,7 @@ if _should_install_sham ls eza; then
     }
 fi
 
-if _should_install_sham cat bat; then
+if _should_install_shim cat bat; then
     unalias cat 2>/dev/null
 
     function cat {
@@ -93,7 +96,7 @@ if _should_install_sham cat bat; then
     }
 fi
 
-if _should_install_sham df duf; then
+if _should_install_shim df duf; then
     unalias df 2>/dev/null
 
     function df {
@@ -105,7 +108,7 @@ if _should_install_sham df duf; then
     }
 fi
 
-if _should_install_sham find bfs; then
+if _should_install_shim find bfs; then
     unalias find 2>/dev/null
 
     function find {

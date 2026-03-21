@@ -1,4 +1,5 @@
 # Test artifacts
+.test-work/
 temp_*.txt
 dummy_script.zsh
 

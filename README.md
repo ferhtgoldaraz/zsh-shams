@@ -1,6 +1,6 @@
-# zsh-shams 🎭
+# zsh-shims
 
-[![Zsh Shams](https://github.com/ferhtgoldaraz/zsh-shams/actions/workflows/test.yml/badge.svg)](https://github.com/ferhtgoldaraz/zsh-shams/actions/workflows/test.yml)
+[![Zsh Shim Tests](https://github.com/ferhtgoldaraz/zsh-shims/actions/workflows/test.yml/badge.svg)](https://github.com/ferhtgoldaraz/zsh-shims/actions/workflows/test.yml)
 [![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
 
 Smart, context-aware command substitutes for Zsh. Get the beauty of modern CLI tools without breaking your scripts or your terminal's muscle memory.
@@ -20,7 +20,7 @@ But this is dangerous. The moment you run `ls | grep foo`, use command substitut
 
 ## 🛡️ The Solution:
 
-`zsh-shams` uses a custom check (`$zsh_eval_context`) to detect *how* a command was invoked in real-time.
+`zsh-shims` uses a custom check (`$zsh_eval_context`) to detect *how* a command was invoked in real-time.
 
 * **Human at the prompt:** If you type `ls` directly into your interactive terminal, it gives you the `eza` output.
 * **Machine context:** If the command is executed inside a pipe `|`, a subshell `()`, a command substitution `$()`, an `eval`, or a shell script, the Guardian intercepts it and falls back to the native, unformatted GNU/BSD command.
@@ -40,8 +40,8 @@ Shims are installed only when all of these are true:
 
 - the shell is interactive
 - the backend command exists
-- the command is not listed in `ZSH_SHAMS_DISABLE`
-- if the command is listed in `ZSH_SHAMS_PRESERVE_ALIASES`, there is no existing alias to preserve
+- the command is not listed in `ZSH_SHIMS_DISABLE`
+- if the command is listed in `ZSH_SHIMS_PRESERVE_ALIASES`, there is no existing alias to preserve
 
 When a shim installs, the module removes an existing same-name alias so zsh can reach the function. This is intentional: if `ls` stays an alias, a same-name `ls` function is not a reliable override.
 
@@ -49,12 +49,18 @@ If a backend is missing, or the shell is non-interactive, or the command is disa
 
 ## Configuration
 
-`zsh-shams` supports two configuration styles:
+`zsh-shims` supports two configuration styles:
 
 - `zstyle`, which is the more idiomatic option for zsh modules
 - environment variables, which are convenient for one-off shells, CI, and simple configs
 
 Both sources are combined. If a command appears in either source, it is treated as configured.
+
+The preferred names are:
+
+- `zstyle ':zsh-shims' ...`
+- `ZSH_SHIMS_DISABLE`
+- `ZSH_SHIMS_PRESERVE_ALIASES`
 
 Configuration is read when the module is sourced. If you change `zstyle` values or environment variables later, reload the module to apply the new behavior.
 
@@ -67,13 +73,13 @@ Use `disable` to prevent a shim from being installed at all.
 With `zstyle`:
 
 ```zsh
-zstyle ':zsh-shams' disable ls find
+zstyle ':zsh-shims' disable ls find
 ```
 
 With environment variables:
 
 ```zsh
-export ZSH_SHAMS_DISABLE="ls find"
+export ZSH_SHIMS_DISABLE="ls find"
 ```
 
 ### Preserve existing aliases for specific commands
@@ -85,13 +91,13 @@ If the command is listed here and an alias already exists, the shim is not insta
 With `zstyle`:
 
 ```zsh
-zstyle ':zsh-shams' preserve-aliases ls
+zstyle ':zsh-shims' preserve-aliases ls
 ```
 
 With environment variables:
 
 ```zsh
-export ZSH_SHAMS_PRESERVE_ALIASES="ls"
+export ZSH_SHIMS_PRESERVE_ALIASES="ls"
 ```
 
 ### Why not reuse alias arguments automatically?
@@ -113,7 +119,7 @@ If compatibility mappings are ever added, they should be curated command by comm
 Add this line to your `~/.zimrc`:
 
 ```zsh
-zmodule ferhtgoldaraz/zsh-shams
+zmodule ferhtgoldaraz/zsh-shims
 ```
 
 Then run `zimfw install`.
@@ -122,22 +128,22 @@ Then run `zimfw install`.
 Add this to your `.zshrc`:
 
 ```zsh
-zinit light ferhtgoldaraz/zsh-shams
+zinit light ferhtgoldaraz/zsh-shims
 ```
 
 ### Using [Oh My Zsh](https://ohmyz.sh/)
 Clone the repository into your custom plugins directory:
 
 ```bash
-git clone https://github.com/ferhtgoldaraz/zsh-shams.git ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/zsh-shams
+git clone https://github.com/ferhtgoldaraz/zsh-shims.git ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/zsh-shims
 ```
 
-Then add `zsh-shams` to your plugins array in `~/.zshrc`.
+Then add `zsh-shims` to your plugins array in `~/.zshrc`.
 
 ## 🧪 Testing
 
 ```bash
-zsh ./test_shams.zsh
+zsh ./test_shims.zsh
 ```
 
 The test suite verifies both sides of the contract:
@@ -150,9 +156,13 @@ The test suite verifies both sides of the contract:
 - interactive prompt calls use the enhanced tool
 - scripts, pipes, redirections, `eval`, `source`, and nested functions fall back to the original command
 
-The test script is location-independent, so running it outside the repository root is supported.
+The test script is location-independent within the repository and keeps its scratch files under a repo-local `.test-work/` directory.
+
+Non-interactive guard proofs also run in fresh `zsh -dfc` child shells so alias, function, and option state from the harness process does not leak into the cases under test.
 
 Interactive proof cases use the `script` command to run a real pseudo-terminal session.
+
+If you want skipped cases to fail the run, set `ZSH_SHIMS_FAIL_ON_SKIP=1`.
 
 CI runs in phases within the same workflow job:
 

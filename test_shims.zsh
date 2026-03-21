@@ -3,7 +3,9 @@
 TEST_DIR=${0:A:h}
 INIT_FILE="$TEST_DIR/init.zsh"
 INIT_FILE_QUOTED=${(q)INIT_FILE}
-TEST_TMPDIR=$(command mktemp -d "${TMPDIR:-/tmp}/zsh-shams.XXXXXX") || exit 1
+TEST_WORK_ROOT="$TEST_DIR/.test-work"
+command mkdir -p "$TEST_WORK_ROOT" || exit 1
+TEST_TMPDIR=$(command mktemp -d "$TEST_WORK_ROOT/zsh-shims.XXXXXX") || exit 1
 TEST_TMPDIR_QUOTED=${(q)TEST_TMPDIR}
 ZSH_BIN=${commands[zsh]}
 SCRIPT_BIN=${commands[script]-}
@@ -14,21 +16,13 @@ if [[ -t 0 ]]; then
     SAVED_STTY=$(stty -g 2>/dev/null)
 fi
 
-source "$INIT_FILE"
-
-function ls {
-    if _is_human_prompt; then
-        echo "HUMAN"
-    else
-        echo "MACHINE"
-    fi
-}
-
-echo -e "\nRunning SHAMS tests\n"
+echo -e "\nRunning SHIMS tests\n"
 failures=0
+skips=0
 
 test_skip_case() {
     local name=$1
+    ((skips++))
     echo -e "SKIP: $name"
 }
 
@@ -122,28 +116,29 @@ test_alias_policy_cases() {
             "$command_name: function"
 
         test_command_resolution_case "$command_name alias survives when shim is disabled via env" \
-            "$(run_interactive_resolution_case "$command_name" "export ZSH_SHAMS_DISABLE='$command_name'; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$(run_interactive_resolution_case "$command_name" "export ZSH_SHIMS_DISABLE='$command_name'; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
             "$command_name: alias"
 
         test_command_resolution_case "$command_name alias survives when shim is disabled via zstyle" \
-            "$(run_interactive_resolution_case "$command_name" "zstyle ':zsh-shams' disable $command_name; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$(run_interactive_resolution_case "$command_name" "zstyle ':zsh-shims' disable $command_name; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
             "$command_name: alias"
 
         test_command_resolution_case "$command_name alias survives when preserve-aliases env is set" \
-            "$(run_interactive_resolution_case "$command_name" "export ZSH_SHAMS_PRESERVE_ALIASES='$command_name'; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$(run_interactive_resolution_case "$command_name" "export ZSH_SHIMS_PRESERVE_ALIASES='$command_name'; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
             "$command_name: alias"
 
         test_command_resolution_case "$command_name alias survives when preserve-aliases zstyle is set" \
-            "$(run_interactive_resolution_case "$command_name" "zstyle ':zsh-shams' preserve-aliases $command_name; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$(run_interactive_resolution_case "$command_name" "zstyle ':zsh-shims' preserve-aliases $command_name; alias $command_name='$alias_value'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
             "$command_name: alias"
 
         test_command_resolution_case "$command_name shim still installs when preserve-aliases env is set without an alias" \
-            "$(run_interactive_resolution_case "$command_name" "export ZSH_SHAMS_PRESERVE_ALIASES='$command_name'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$(run_interactive_resolution_case "$command_name" "export ZSH_SHIMS_PRESERVE_ALIASES='$command_name'; source $INIT_FILE_QUOTED; whence -w $command_name")" \
             "$command_name: function"
 
         test_command_resolution_case "$command_name shim still installs when preserve-aliases zstyle is set without an alias" \
-            "$(run_interactive_resolution_case "$command_name" "zstyle ':zsh-shams' preserve-aliases $command_name; source $INIT_FILE_QUOTED; whence -w $command_name")" \
+            "$(run_interactive_resolution_case "$command_name" "zstyle ':zsh-shims' preserve-aliases $command_name; source $INIT_FILE_QUOTED; whence -w $command_name")" \
             "$command_name: function"
+
     fi
 
     test_optional_exact_case "$command_name alias survives when backend is missing" \
@@ -162,9 +157,28 @@ run_noninteractive_command() {
     fi
 }
 
+run_noninteractive_match() {
+    local command_text=$1
+    local pattern=$2
+    local path_override=$3
+
+    run_noninteractive_command "$command_text" "$path_override" |
+        grep -E "$pattern" |
+        tail -n 1
+}
+
+run_noninteractive_human_machine_case() {
+    local command_text=$1
+    local path_override=$2
+    local probe_command="source $INIT_FILE_QUOTED; function ls { if _is_human_prompt; then print HUMAN; else print MACHINE; fi }; $command_text"
+
+    run_noninteractive_match "$probe_command" '^(HUMAN|MACHINE)$' "$path_override"
+}
+
 run_interactive_output() {
     local command_text=$1
     local path_override=$2
+    local effective_path=$PATH
     local shell_command="env ZDOTDIR=${TEST_TMPDIR_QUOTED} HOME=${TEST_TMPDIR_QUOTED}"
 
     if [[ -z "$SCRIPT_BIN" ]]; then
@@ -173,8 +187,10 @@ run_interactive_output() {
     fi
 
     if [[ -n "$path_override" ]]; then
-        shell_command+=" PATH=${(q)path_override}"
+        effective_path=$path_override
     fi
+
+    shell_command+=" PATH=${(q)effective_path}"
 
     shell_command+=" ${(q)ZSH_BIN} -dfi"
 
@@ -203,7 +219,7 @@ make_command_only_path() {
     local command_name=$1
     local temp_dir
 
-    temp_dir=$(command mktemp -d "${TMPDIR:-/tmp}/zsh-shams-path.XXXXXX") || return 1
+    temp_dir=$(command mktemp -d "$TEST_WORK_ROOT/zsh-shims-path.XXXXXX") || return 1
     TEMP_DIRS+=("$temp_dir")
     command ln -s "${commands[$command_name]}" "$temp_dir/$command_name"
     print -r -- "$temp_dir"
@@ -264,7 +280,7 @@ test_alias_policy_cases cat bat "cat -n" "$cat_only_path"
 test_alias_policy_cases df duf "df -h" "$df_only_path"
 test_alias_policy_cases find bfs "find . -maxdepth 1" "$find_only_path"
 
-if [[ "${ZSH_SHAMS_TEST_MARKERS:-0}" == "1" ]]; then
+if [[ "${ZSH_SHIMS_TEST_MARKERS:-0}" == "1" ]]; then
     test_optional_exact_case "ls interactive shim dispatches to eza" \
         "$(run_interactive_match "source $INIT_FILE_QUOTED; ls" '^BACKEND_EZA$')" \
         "BACKEND_EZA"
@@ -294,31 +310,29 @@ DUMMY_SCRIPT_QUOTED=${(q)DUMMY_SCRIPT}
 INTERACTIVE_REDIRECT_FILE="$TEST_TMPDIR/interactive-test.txt"
 INTERACTIVE_REDIRECT_FILE_QUOTED=${(q)INTERACTIVE_REDIRECT_FILE}
 
-test_case "Script execution" "$(ls)"
+test_case "Script execution" "$(run_noninteractive_human_machine_case "ls")"
 
-ls > "$PIPE_FILE"
-test_case "Redirection to file (> file)" "$(cat "$PIPE_FILE")"
+test_case "Redirection to file (> file)" \
+    "$(run_noninteractive_human_machine_case "ls > $PIPE_FILE_QUOTED; command cat $PIPE_FILE_QUOTED")"
 
-(ls > "$SUBSHELL_FILE")
-test_case "Subshell '(ls)'" "$(cat "$SUBSHELL_FILE")"
+test_case "Subshell '(ls)'" \
+    "$(run_noninteractive_human_machine_case "(ls > $SUBSHELL_FILE_QUOTED); command cat $SUBSHELL_FILE_QUOTED")"
 
-test_case "Command substitution '\$(ls)'" "$(echo $(ls))"
+test_case "Command substitution '\$(ls)'" \
+    "$(run_noninteractive_human_machine_case 'print -- $(ls)')"
 
-ls | command cat > "$PIPELINE_FILE"
-test_case "Pipeline 'ls | cat'" "$(cat "$PIPELINE_FILE")"
+test_case "Pipeline 'ls | cat'" \
+    "$(run_noninteractive_human_machine_case "ls | command cat > $PIPELINE_FILE_QUOTED; command cat $PIPELINE_FILE_QUOTED")"
 
-eval "ls > $EVAL_FILE_QUOTED"
-test_case "Execution via 'eval'" "$(cat "$EVAL_FILE")"
+test_case "Execution via 'eval'" \
+    "$(run_noninteractive_human_machine_case "eval 'ls > $EVAL_FILE_QUOTED'; command cat $EVAL_FILE_QUOTED")"
 
 print -r -- "ls > $SOURCE_FILE_QUOTED" > "$DUMMY_SCRIPT"
-source "$DUMMY_SCRIPT"
-test_case "Execution inside 'source'" "$(cat "$SOURCE_FILE")"
+test_case "Execution inside 'source'" \
+    "$(run_noninteractive_human_machine_case "source $DUMMY_SCRIPT_QUOTED; command cat $SOURCE_FILE_QUOTED")"
 
-wrapper() {
-    ls
-}
-
-test_case "Nested shell function" "$(wrapper)"
+test_case "Nested shell function" \
+    "$(run_noninteractive_human_machine_case 'function wrapper { ls; }; wrapper')"
 
 interactive_direct_result=$(run_interactive_human_machine_case "source $INIT_FILE_QUOTED; if _is_human_prompt; then print HUMAN; else print MACHINE; fi")
 if [[ "$interactive_direct_result" == "SKIP" ]]; then
@@ -334,6 +348,11 @@ else
 fi
 
 echo -e "\nTest result summary:"
+if [[ $skips -ne 0 && "${ZSH_SHIMS_FAIL_ON_SKIP:-0}" == "1" ]]; then
+    echo -e "FAILURE: $skips tests were skipped."
+    exit 1
+fi
+
 if [[ $failures -eq 0 ]]; then
     echo -e "SUCCESS: 0 incorrect classifications."
 else
